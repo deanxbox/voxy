@@ -19,12 +19,15 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.lighting.LayerLightSectionStorage;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.List;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.function.Function;
+import java.util.function.ToIntFunction;
 
 public class VoxelIngestService {
     private static final ThreadLocal<VoxelizedSection> SECTION_CACHE = ThreadLocal.withInitial(VoxelizedSection::createEmpty);
     private final Service service;
-    private record IngestSection(int cx, int cy, int cz, WorldEngine world, LevelChunkSection section, DataLayer blockLight, DataLayer skyLight){}
+    private record IngestSection(int cx, int cy, int cz, WorldEngine world, LevelChunkSection section, DataLayer blockLight, DataLayer skyLight, IngestSection next){}
     private final ConcurrentLinkedDeque<IngestSection> ingestQueue = new ConcurrentLinkedDeque<>();
 
     public VoxelIngestService(ServiceManager pool) {
@@ -32,27 +35,37 @@ public class VoxelIngestService {
     }
 
     private void processJob() {
-        var task = this.ingestQueue.pop();
+        var head = this.ingestQueue.pop();
         try {
-            var section = task.section;
-            var vs = SECTION_CACHE.get().setPosition(task.cx, task.cy, task.cz);
-
-            if (section.hasOnlyAir() && task.blockLight == null && task.skyLight == null) {//If the chunk section has lighting data, propagate it
-                WorldUpdater.insertUpdate(task.world, vs.zero());
-            } else {
-                VoxelizedSection csec = WorldConversionFactory.convert(
-                        vs,
-                        task.world.getMapper(),
-                        section.getStates(),
-                        section.getBiomes(),
-                        getLightingSupplier(task)
-                );
-                WorldVoxilizedSectionMipper.mipSection(csec, task.world.getMapper());
-                WorldUpdater.insertUpdate(task.world, csec);
+            for (var task = head; task != null; task = task.next) {
+                try {
+                    processSection(task);
+                } catch (RuntimeException error) {
+                    if (head.next == null) throw error;
+                    Logger.error("Failed to ingest batched section", error);
+                }
             }
         } finally {
-            //Release the ref we had acquired for the world
-            task.world.releaseRef();
+            head.world.releaseRef();
+        }
+    }
+
+    private static void processSection(IngestSection task) {
+        var section = task.section;
+        var vs = SECTION_CACHE.get().setPosition(task.cx, task.cy, task.cz);
+
+        if (section.hasOnlyAir() && task.blockLight == null && task.skyLight == null) {//If the chunk section has lighting data, propagate it
+            WorldUpdater.insertUpdate(task.world, vs.zero());
+        } else {
+            VoxelizedSection csec = WorldConversionFactory.convert(
+                    vs,
+                    task.world.getMapper(),
+                    section.getStates(),
+                    section.getBiomes(),
+                    getLightingSupplier(task)
+            );
+            WorldVoxilizedSectionMipper.mipSection(csec, task.world.getMapper());
+            WorldUpdater.insertUpdate(task.world, csec);
         }
     }
 
@@ -124,7 +137,7 @@ public class VoxelIngestService {
                 i++;
                 if (section == null || !shouldIngestSection(section, chunk.getPos().x(), i, chunk.getPos().z())) continue;
                 engine.acquireRef();
-                this.ingestQueue.add(new IngestSection(chunk.getPos().x(), i, chunk.getPos().z(), engine, section, null, null));
+                this.ingestQueue.add(new IngestSection(chunk.getPos().x(), i, chunk.getPos().z(), engine, section, null, null, null));
                 try {
                     this.service.execute();
                 } catch (Exception e) {
@@ -165,7 +178,7 @@ public class VoxelIngestService {
             //    continue;
             //}
             engine.acquireRef();//This is not great but dont really have a better solution as all the others have there own problem
-            this.ingestQueue.add(new IngestSection(chunk.getPos().x(), i, chunk.getPos().z(), engine, section, bl, sl));//TODO: fixme, this is technically not safe todo on the chunk load ingest, we need to copy the section data so it cant be modified while being read
+            this.ingestQueue.add(new IngestSection(chunk.getPos().x(), i, chunk.getPos().z(), engine, section, bl, sl, null));//TODO: fixme, this is technically not safe todo on the chunk load ingest, we need to copy the section data so it cant be modified while being read
             try {
                 this.service.execute();
             } catch (Exception e) {
@@ -181,7 +194,7 @@ public class VoxelIngestService {
         return this.service.numJobs();
     }
 
-    public void shutdown() {
+    public synchronized void shutdown() {
         this.service.shutdown();
         while (!this.ingestQueue.isEmpty()) {
             //We need to manually release all our world locks
@@ -206,9 +219,47 @@ public class VoxelIngestService {
         return tryIngestChunk(WorldIdentifier.of(chunk.getLevel()), chunk);
     }
 
+    // Private Voxygen bridge: snapshot the caller's list, one queue permit and world ref per chunk.
+    public static <T> boolean rawIngestBatch(WorldIdentifier id, int x, int z, List<T> sections,
+            ToIntFunction<T> y, Function<T, LevelChunkSection> blocks,
+            Function<T, DataLayer> blockLight, Function<T, DataLayer> skyLight) {
+        if (id == null || sections.isEmpty()) return false;
+        var engine = id.getOrCreateEngine();
+        if (engine == null || engine.instanceIn == null || !engine.instanceIn.isIngestEnabled(null)) return false;
+        IngestSection head = null;
+        for (int i = sections.size() - 1; i >= 0; i--) {
+            T item = sections.get(i);
+            int cy = y.applyAsInt(item);
+            var section = blocks.apply(item);
+            if (shouldIngestSection(section, x, cy, z)) {
+                head = new IngestSection(x, cy, z, engine, section, blockLight.apply(item), skyLight.apply(item), head);
+            }
+        }
+        return head != null && engine.instanceIn.getIngestService().enqueueBatch(head);
+    }
+
+    private synchronized boolean enqueueBatch(IngestSection head) {
+        if (!this.service.isLive() || !head.world.isLive()) return false;
+        head.world.acquireRef();
+        this.ingestQueue.add(head);
+        try {
+            this.service.execute();
+            return true;
+        } catch (RuntimeException e) {
+            if (this.ingestQueue.removeLastOccurrence(head)) head.world.releaseRef();
+            Logger.error("Batch ingest failed", e);
+            return false;
+        }
+    }
+
+    public static int pendingIngestJobs() {
+        var instance = VoxyCommon.getInstance();
+        return instance == null || instance.getIngestService() == null ? 0 : instance.getIngestService().getTaskCount();
+    }
+
     private boolean rawIngest0(WorldEngine engine, LevelChunkSection section, int x, int y, int z, DataLayer bl, DataLayer sl) {
         engine.acquireRef();
-        this.ingestQueue.add(new IngestSection(x, y, z, engine, section, bl, sl));
+        this.ingestQueue.add(new IngestSection(x, y, z, engine, section, bl, sl, null));
         try {
             this.service.execute();
             return true;

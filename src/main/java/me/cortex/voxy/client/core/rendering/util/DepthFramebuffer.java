@@ -31,6 +31,7 @@ public class DepthFramebuffer {
             this.depthBuffer = new GlTexture().store(this.depthType, 1, width, height);
             //glTextureParameteri(this.depthBuffer.id, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             //glTextureParameteri(this.depthBuffer.id, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            if (this.depthType == GL_DEPTH24_STENCIL8) org.lwjgl.opengl.GL45C.glTextureParameteri(this.depthBuffer.id, org.lwjgl.opengl.GL43C.GL_DEPTH_STENCIL_TEXTURE_MODE, GL_DEPTH_COMPONENT);
             this.framebuffer.bind(this.getDepthAttachmentType(), this.depthBuffer).verify();
             return true;
         }

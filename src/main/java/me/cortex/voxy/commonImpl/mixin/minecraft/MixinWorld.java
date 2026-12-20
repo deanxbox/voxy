@@ -25,12 +25,11 @@ public class MixinWorld implements IWorldGetIdentifier {
                                        RegistryAccess registryManager,
                                        Holder<DimensionType> dimensionEntry,
                                        boolean isClient,
-                                       boolean debugWorld,
-                                       long seed,
                                        int maxChainedNeighborUpdates,
                                        CallbackInfo ci) {
+        //shortcut: 26.4 no longer exposes the biome seed to the client, so it is constant; world separation relies on the per-server/save base path
         if (key != null) {
-            this.identifier = new WorldIdentifier(key, seed, dimensionEntry == null?null:dimensionEntry.unwrapKey().orElse(null));
+            this.identifier = new WorldIdentifier(key, 0L, dimensionEntry == null?null:dimensionEntry.unwrapKey().orElse(null));
         } else {
             this.identifier = null;
         }

@@ -9,7 +9,7 @@ import me.cortex.voxy.client.core.rendering.hierachical.NodeCleaner;
 import me.cortex.voxy.client.core.rendering.post.FullscreenBlit;
 import me.cortex.voxy.client.core.rendering.section.backend.AbstractSectionRenderer;
 import me.cortex.voxy.client.core.rendering.util.DepthFramebuffer;
-import me.cortex.voxy.client.core.rendering.util.UploadStream;
+import me.cortex.voxy.client.core.rendering.util.AbstractUploadStream;
 import me.cortex.voxy.client.iris.IrisVoxyRenderPipelineData;
 import net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings;
 import org.joml.Matrix4f;
@@ -110,9 +110,9 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         super.preSetup(viewport);
         if (this.shaderUniforms != null) {
             //Update the uniforms
-            long ptr = UploadStream.INSTANCE.uploadTo(this.shaderUniforms);
+            long ptr = AbstractUploadStream.INSTANCE().uploadTo(this.shaderUniforms);
             this.data.getUniforms().updater().accept(ptr);
-            UploadStream.INSTANCE.commit();
+            AbstractUploadStream.INSTANCE().commit();
         }
     }
 
@@ -121,7 +121,7 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
         this.fb.resize(viewport.width, viewport.height);
         this.fbTranslucent.resize(viewport.width, viewport.height);
 
-        if (false) {//TODO: only do this if shader specifies
+        if (false) {//clearing wipes vanilla terrain already in the shared Iris targets (dark near chunks)
             //Clear the colour component
             glBindFramebuffer(GL_FRAMEBUFFER, this.fb.framebuffer.id);
             glClearColor(0, 0, 0, 0);
@@ -154,10 +154,14 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
         int msk = GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT;
         if (true) {//TODO: make shader specified
-            if (false) {//TODO: only do this if shader specifies
-                glBindFramebuffer(GL_FRAMEBUFFER, this.fbTranslucent.framebuffer.id);
-                glClearColor(0, 0, 0, 0);
-                glClear(GL_COLOR_BUFFER_BIT);
+            {//Clear only translucent targets that are not shared with the opaque pass (shared ones hold the opaque colour)
+                var oDT = this.data.opaqueDrawTargets;
+                var tDT = this.data.translucentDrawTargets;
+                for (int i = 0; i < tDT.length; i++) {
+                    boolean shared = false;
+                    for (int o : oDT) shared |= o == tDT[i];
+                    if (!shared) org.lwjgl.opengl.GL45C.glClearNamedFramebufferfv(this.fbTranslucent.framebuffer.id, GL30.GL_COLOR, i, new float[]{0,0,0,0});
+                }
             }
         } else {
             msk |= GL_COLOR_BUFFER_BIT;

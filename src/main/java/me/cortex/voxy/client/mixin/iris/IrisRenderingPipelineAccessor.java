@@ -9,4 +9,6 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 public interface IrisRenderingPipelineAccessor {
     @Accessor
     RenderTargets getRenderTargets();
+    @Accessor
+    net.irisshaders.iris.shaderpack.properties.PackDirectives getPackDirectives();
 }

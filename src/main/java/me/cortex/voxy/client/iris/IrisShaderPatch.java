@@ -262,6 +262,10 @@ public class IrisShaderPatch {
         return this.patchData.translucentDrawBuffers;
     }
 
+    public Int2ObjectMap<BlendState> getBlending() {
+        return this.patchData.blending;
+    }
+
     public boolean emitToVanillaDepth() {
         return !this.patchData.excludeLodsFromVanillaDepth;
     }

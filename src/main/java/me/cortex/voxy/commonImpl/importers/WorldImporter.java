@@ -116,6 +116,11 @@ public class WorldImporter implements IDataImporter {
             }
 
             @Override
+            public PalettedContainer<Holder<Biome>> recreate(Holder<Biome> value, int size) {
+                return null;
+            }
+
+            @Override
             public PalettedContainer<Holder<Biome>> recreate() {
                 return null;
             }
@@ -463,15 +468,16 @@ public class WorldImporter implements IDataImporter {
         }
 
 
-        if (!chunk.contains("Status")) {
+        var statusStr = chunk.getString("status").orElse(chunk.getStringOr("Status", null));
+        if (statusStr == null) {
             //Its not real so decrement the chunk
             this.totalChunks.decrementAndGet();
             return;
         }
 
         //Dont process non full chunk sections
-        var status = ChunkStatus.byName(chunk.getStringOr("Status", null));
-        if (status != ChunkStatus.FULL && status != ChunkStatus.EMPTY) {//We also import empty since they are from data upgrade
+        var status = statusStr.startsWith("minecraft:") ? statusStr.substring(10) : statusStr;
+        if (!status.equals("full") && !status.equals("empty")) {//We also import empty since they are from data upgrade
             this.totalChunks.decrementAndGet();
             return;
         }

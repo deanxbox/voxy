@@ -21,7 +21,10 @@ public class VoxyUniforms {
         if (vrs == null) {
             return new Matrix4f();
         }
-        var view = vrs.getViewport();
+        var view = viewport(vrs);
+        if (view == null) {
+            return new Matrix4f();
+        }
         return conditionallyReverseRevZ(view.properties, new Matrix4f(view.MVP));
     }
 
@@ -30,7 +33,11 @@ public class VoxyUniforms {
         if (vrs == null) {
             return new Matrix4f();
         }
-        return new Matrix4f(vrs.getViewport().modelView);
+        var view = viewport(vrs);
+        if (view == null) {
+            return new Matrix4f();
+        }
+        return new Matrix4f(view.modelView);
     }
 
     public static Matrix4f getProjection() {
@@ -38,12 +45,20 @@ public class VoxyUniforms {
         if (vrs == null) {
             return new Matrix4f();
         }
-        var view = vrs.getViewport();
+        var view = viewport(vrs);
+        if (view == null) {
+            return new Matrix4f();
+        }
         var mat = view.projection;
         if (mat == null) {
             return new Matrix4f();
         }
         return conditionallyReverseRevZ(view.properties, new Matrix4f(mat));
+    }
+
+    //VK keeps its own viewport; getViewport() stays null there for GL callers
+    private static me.cortex.voxy.client.core.rendering.Viewport<?> viewport(VoxyRenderSystem vrs) {
+        return vrs.vkCore != null ? vrs.vkCore.getViewport() : vrs.getViewport();
     }
 
     //In is safe to mutate
@@ -69,7 +84,7 @@ public class VoxyUniforms {
                     if (vrs == null) {
                         return 16.0f;
                     }
-                    var view = vrs.getViewport();
+                    var view = viewport(vrs);
                     if (view == null) {
                         return 16.0f;
                     }
@@ -80,7 +95,7 @@ public class VoxyUniforms {
                     if (vrs == null) {
                         return 3000.0f;
                     }
-                    var view = vrs.getViewport();
+                    var view = viewport(vrs);
                     if (view == null) {
                         return 3000.0f;
                     }

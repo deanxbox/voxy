@@ -142,6 +142,15 @@ void setupQuad(out QuadData quad, const in Quad rawQuad, uvec2 sPos, bool genera
     quad.lodScale = lodScale;
     quad.axis = face>>1;
     quad.basePoint = (quadStart*lodScale)+vec3(baseSection<<5);
+    if (modelIsTranslucent(model) && (model.flagsA & 16u) != 0u) {
+        //Keep inset faces (water surface) at a world space inset, scaling it by lodScale makes each LOD level's
+        // water sit at a different height, the steps between levels show as dark lines across distant water
+        float inset = mix(depthOffset, -depthOffset, float(face&1u));
+        quad.basePoint += swizzelDataAxis(face>>1, vec3(0, 0, inset*(1-lodScale)));
+        //Sea level water fills the top of every coarse voxel (top at y=64) but its real surface is a block lower,
+        // shortcut: assumes the surface is in the voxel's second highest block, true for sea level, lakes may still step
+        if (face == 1u && lodLevel != 0u) quad.basePoint.y -= 1.0;
+    }
     #ifdef USE_SINGLE_TRI
     quad.quadSizeAddin = (faceSize.yw + (quadSize - 1)*2);
     #else

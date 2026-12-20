@@ -9,8 +9,13 @@
 #extension GL_NV_fragment_shader_barycentric: require
 #endif
 
+#ifdef VOXY_VULKAN
+layout(binding = 8) uniform sampler2D blockModelAtlas;
+layout(binding = 10) uniform sampler2D depthTex;
+#else
 layout(binding = 0) uniform sampler2D blockModelAtlas;
 layout(binding = 2) uniform sampler2D depthTex;
+#endif
 
 //#define DEBUG_RENDER
 
@@ -210,6 +215,10 @@ void main() {
     vec4 tint = computeTint(texPos);
     uint face = getFace();
     face ^= uint((face&1u)!=uint(gl_FrontFacing!=((face>>1)!=0u)));
+#ifdef VOXY_VULKAN
+    // Positive-height Vulkan viewports reverse the GL winding convention.
+    face ^= 1u;
+#endif
     voxy_emitFragment(VoxyFragmentParameters(colour, tile, texPos, face, modelId, getLightmapUv(interData.y), tint, model.customId));
 
     #endif

@@ -6,7 +6,6 @@
   "client": [
     "flashback.MixinFlashbackMeta",
     "flashback.MixinFlashbackRecorder",
-    "iris.CustomUniformsAccessor",
     "iris.DepthTransformerAccessor",
     "iris.IrisRenderingPipelineAccessor",
     "iris.MixinIris",
@@ -39,7 +38,12 @@
     "sodium.MixinRenderRegionManager",
     "sodium.MixinRenderSectionManager",
     "sodium.MixinSodiumWorldRenderer",
-    "sodium.MixinVisibleChunkCollector"
+    "sodium.MixinVisibleChunkCollector",
+    "vk.AccessorVulkanCommandEncoder",
+    "vk.MixinLevelRendererVkFrame",
+    "vk.MixinSodiumOpaqueVkFrame",
+    "vk.MixinVulkanDevice",
+    "vk.MixinVulkanFeatureSets"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -377,6 +377,12 @@ public class RenderDataFactory {
         }
     }
 
+    //Ungenerated/unlit neighbour voxels carry light 0, which turned LOD water section edges black
+    private static long fluidEdgeLight(long neighborId, long self) {
+        long l = (neighborId&(0xFFL<<56))>>>1;
+        return l != 0 ? l : (self&LM);
+    }
+
     private static long applyQuadLight(long quad, long selfmeta) {
         final long BLMSK = 0xFL<<(55+4);//block light mask
         long bl = quad&BLMSK;
@@ -667,6 +673,10 @@ public class RenderDataFactory {
                             A &= ~0b110L; A |= getQuadTyping(Am);
                         }
 
+                        if (neighborId == 0) {//Unloaded/ungenerated neighbour, dont emit a black wall
+                            this.blockMesher.skip(1);
+                            continue;
+                        }
                         //Check and test if can cull W.R.T neighbor
                         if (Mapper.getBlockId(neighborId) != 0) {//Not air
                             int modelId = this.modelMan.getModelId(Mapper.getBlockId(neighborId));
@@ -692,7 +702,7 @@ public class RenderDataFactory {
                         this.blockMesher.putNext(applyQuadLight(
                                 (side == 0 ? 0L : 1L) |
                                 (A&~LM) |
-                                ((neighborId&(0xFFL<<56))>>>1),
+                                fluidEdgeLight(neighborId, A),
                                 Am)
                         );
                     }
@@ -1297,6 +1307,7 @@ public class RenderDataFactory {
                     }
 
 
+                    if (neighborId == 0) oki = false;//Unloaded/ungenerated neighbour, dont emit a black wall
                     if (Mapper.getBlockId(neighborId) != 0) {//Not air
 
                         int modelId = this.modelMan.getModelId(Mapper.getBlockId(neighborId));
@@ -1327,7 +1338,7 @@ public class RenderDataFactory {
                         ma.skip(skipA); skipA = 0;
 
                         //TODO: LIGHTING
-                        long lightData = ((neighborId&(0xFFL<<56))>>>1);//A;
+                        long lightData = fluidEdgeLight(neighborId, A);
                         //if (!ModelQueries.faceUsesSelfLighting(Am, facingForward|(axis*2))) {//TODO: check this is right
                         //    lighter = this.sectionData[bi];
                         //}
@@ -1362,6 +1373,7 @@ public class RenderDataFactory {
 
 
 
+                    if (neighborId == 0) oki = false;//Unloaded/ungenerated neighbour, dont emit a black wall
                     if (Mapper.getBlockId(neighborId) != 0) {//Not air
                         int modelId = this.modelMan.getModelId(Mapper.getBlockId(neighborId));
                         long meta = this.modelMan.getModelMetadataFromClientId(modelId);
@@ -1391,7 +1403,7 @@ public class RenderDataFactory {
                         mb.skip(skipB); skipB = 0;
 
                         //TODO: LIGHTING
-                        long lightData = ((neighborId&(0xFFL<<56))>>>1);//A;
+                        long lightData = fluidEdgeLight(neighborId, A);
                         //if (!ModelQueries.faceUsesSelfLighting(Am, facingForward|(axis*2))) {//TODO: check this is right
                         //    lighter = this.sectionData[bi];
                         //}
