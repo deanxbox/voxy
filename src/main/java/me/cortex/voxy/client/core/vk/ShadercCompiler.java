@@ -3,6 +3,7 @@ package me.cortex.voxy.client.core.vk;
 import me.cortex.voxy.client.core.gl.shader.ShaderType;
 
 import java.nio.ByteBuffer;
+import java.util.LinkedHashMap;
 
 import static org.lwjgl.util.shaderc.Shaderc.*;
 
@@ -13,7 +14,28 @@ import static org.lwjgl.util.shaderc.Shaderc.*;
  * declarations). Requires the lwjgl-shaderc natives added in build.gradle.
  */
 public final class ShadercCompiler {
+    // Renderer rebuilds can reuse bytecode, never device handles. Include the
+    // expanded source so shader pack edits invalidate even same-name variants.
+    private record Key(String source, ShaderType type, String name) {}
+    private static final LinkedHashMap<Key, ByteBuffer> CACHE = new LinkedHashMap<>(64, 0.75f, true);
+
     public static ByteBuffer compile(String source, ShaderType type, String name) {
+        var key = new Key(source, type, name);
+        synchronized (CACHE) {
+            var cached = CACHE.get(key);
+            if (cached != null) return cached.asReadOnlyBuffer();
+        }
+        var code = compileUncached(source, type, name);
+        if (source.length() <= 256 * 1024 && code.remaining() <= 256 * 1024) {
+            synchronized (CACHE) {
+                CACHE.put(key, code);
+                if (CACHE.size() > 64) CACHE.pollFirstEntry();
+            }
+        }
+        return code.asReadOnlyBuffer();
+    }
+
+    private static ByteBuffer compileUncached(String source, ShaderType type, String name) {
         long compiler = shaderc_compiler_initialize();
         long options = shaderc_compile_options_initialize();
         try {

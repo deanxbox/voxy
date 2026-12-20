@@ -42,14 +42,19 @@ public class UnifiedServiceThreadPool {
                 }
             }
         }
-        while (true) {
-            synchronized (this.threads) {
-                if (this.threads.size() == threads) return true;
-            }
-            try {
-                Thread.sleep(50);
-            } catch (InterruptedException e) {
-                throw new RuntimeException(e);
+        awaitThreadCount(threads);
+        return true;
+    }
+
+    private void awaitThreadCount(int count) {
+        synchronized (this.threads) {
+            while (this.threads.size() != count) {
+                try {
+                    this.threads.wait();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new RuntimeException(e);
+                }
             }
         }
     }
@@ -60,24 +65,14 @@ public class UnifiedServiceThreadPool {
         //We are exiting, remove self from list of threads
         synchronized (this.threads) {
             this.threads.remove(Thread.currentThread());
+            this.threads.notifyAll();
         }
     }
 
     public void shutdown() {
         this.serviceManager.shutdown();
         this.selfBlock.release(10000);
-        while (true) {
-            synchronized (this.threads) {
-                if (this.threads.isEmpty()) {
-                    break;
-                }
-            }
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException e) {
-                throw new RuntimeException(e);
-            }
-        }
+        awaitThreadCount(0);
         this.selfBlock.free();
     }
 

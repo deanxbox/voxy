@@ -111,13 +111,22 @@ public class VkUploadStream extends AbstractUploadStream {
                 VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT);
         try (MemoryStack stack = stackPush()) {
-            for (var entry : this.uploadList) {
-                var region = VkBufferCopy.calloc(1, stack)
-                        .srcOffset(entry.uploadOffset).dstOffset(entry.targetOffset).size(entry.size);
-                vkCmdCopyBuffer(cmd, this.stagingBuffer.buffer, entry.target.buffer, region);
+            // Bound stack usage even when a whole model queue arrives in one frame.
+            var regions = VkBufferCopy.malloc(Math.min(64, this.uploadList.size()), stack);
+            while (!this.uploadList.isEmpty()) {
+                var target = this.uploadList.getFirst().target;
+                regions.clear();
+                int count = 0;
+                do {
+                    var entry = this.uploadList.removeFirst();
+                    regions.get(count++).srcOffset(entry.uploadOffset).dstOffset(entry.targetOffset).size(entry.size);
+                    // Only combine ordered, disjoint writes to the same buffer.
+                    var next = this.uploadList.peekFirst();
+                    if (next == null || next.target != target || next.targetOffset < entry.targetOffset + entry.size) break;
+                } while (count < regions.capacity());
+                vkCmdCopyBuffer(cmd, this.stagingBuffer.buffer, target.buffer, regions.limit(count));
             }
         }
-        this.uploadList.clear();
         this.ctx.barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
