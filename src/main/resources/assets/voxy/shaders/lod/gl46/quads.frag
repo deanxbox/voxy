@@ -32,7 +32,8 @@ layout(location = 7) in flat uint quadDebug;
 #endif
 
 
-#ifndef PATCHED_SHADER
+#ifdef DEPTH_ONLY
+#elif !defined(PATCHED_SHADER)
 layout(location = 0) out vec4 outColour;
 #else
 
@@ -196,7 +197,9 @@ void main() {
     }
     #endif
 
-    #ifndef PATCHED_SHADER
+    #ifdef DEPTH_ONLY
+    //only the discards above matter
+    #elif !defined(PATCHED_SHADER)
     colour = computeColour(texPos, colour);
     outColour = colour;
 

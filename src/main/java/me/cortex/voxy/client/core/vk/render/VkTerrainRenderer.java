@@ -74,10 +74,13 @@ public class VkTerrainRenderer {
         IrisVoxyRenderPipelineData data;
         int[] formats;
         VkShaderPipeline pipeline;
+        VkShaderPipeline depthPrepass;//null when the pack can change coverage or depth
 
         void reset() {
             if (pipeline != null) pipeline.free();
+            if (depthPrepass != null) depthPrepass.free();
             pipeline = null;
+            depthPrepass = null;
             data = null;
         }
     }
@@ -510,7 +513,23 @@ public class VkTerrainRenderer {
         d.depthCompare = VkCmd.closerEqual(this.properties);
         d.stencilTestEqual1 = true;
         d.bindings = bindings;
+        //Pack lighting is expensive and LOD draws are unsorted: lay down depth first so only visible fragments are shaded.
+        // Skipped if the patch itself can discard or write depth, as the prepass would not see that.
+        String patch = translucent ? null : data.opaqueFragPatch();
+        boolean prepass = patch != null && !patch.contains("discard") && !patch.contains("gl_FragDepth");
         try {
+            if (prepass) {
+                String shaded = d.fragGlsl;
+                d.name = "terrain-opaque-prepass";
+                d.fragGlsl = VkShaderSource.load("voxy:lod/gl46/quads.frag", VkShaderSource.defs().props(this.properties).def("DEPTH_ONLY").build());
+                d.colorWrite = false;
+                pass.depthPrepass = new VkShaderPipeline(this.ctx, d);
+                d.name = "terrain-opaque-patched";
+                d.fragGlsl = shaded + "\nlayout(early_fragment_tests) in;\n";
+                d.colorWrite = true;
+                d.depthWrite = false;
+                d.depthCompare = VK_COMPARE_OP_EQUAL;
+            }
             pass.pipeline = new VkShaderPipeline(this.ctx, d);
         } catch (Throwable e) {
             Logger.error("Failed to compile shader patch: " + d.name, e);
@@ -582,7 +601,14 @@ public class VkTerrainRenderer {
                     .pStencilAttachment(ds);
             vkCmdBeginRenderingKHR(cmd, info);
         }
+        if (pass.depthPrepass != null) {
+            //identical bindings, so the descriptors pushed above stay valid across both pipelines
+            pass.depthPrepass.bind(cmd);
+            this.drawTerrain(viewport, offset, countOffset, maxDraw);
+            pass.pipeline.bind(cmd);
+        }
         this.drawTerrain(viewport, offset, countOffset, maxDraw);
+        vkCmdEndRenderingKHR(cmd);
         //the pack's later deferred/composite passes sample these targets
         this.ctx.barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -613,6 +639,7 @@ public class VkTerrainRenderer {
                     .push(cmd);
         }
         this.drawTerrain(viewport, indirectOffset, drawCountOffset, maxDrawCount);
+        vkCmdEndRenderingKHR(cmd);
     }
 
     private void drawTerrain(VkViewport viewport, long indirectOffset, long drawCountOffset, int maxDrawCount) {
@@ -638,7 +665,6 @@ public class VkTerrainRenderer {
             // clamped maxDrawCount is therefore correct, just less tight.
             vkCmdDrawIndexedIndirect(cmd, viewport.drawCallBuffer.buffer, indirectOffset, maxDrawCount, 5 * 4);
         }
-        vkCmdEndRenderingKHR(cmd);
     }
 
     /**

@@ -13,21 +13,18 @@ import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.vulkan.VK10.*;
 
 //Pure-VK HiZ pyramid: an R32F mip chain reduced with the same conservative
-// REDUCTION as the GL path (min for reverse-Z), built by one small compute
-// dispatch per level. Level 0 reduces from the offscreen depth image directly.
+// REDUCTION as the GL path (min for reverse-Z). Level 0 reduces from the
+// offscreen depth image directly.
 // The whole pyramid lives in GENERAL layout (written as storage image, read as
 // sampled image by the traversal).
 //
-// When subgroup arithmetic is supported (MoltenVK/Metal, NVIDIA, AMD, Intel on
-// Vulkan 1.1+), levels 1..6 are collapsed into a SINGLE dispatch by the
-// subgroup reduce shader (hiz_subgroup.comp), cutting ~5 dispatches + 5
-// barriers per frame at 1080p. Level 0 still uses the per-level reduce (it
-// handles the non-power-of-two source/dest ratio). Any levels beyond 6 (for
-// pyramids larger than 64x64 base) fall back to the per-level loop.
+// Levels 1..6 are built in a SINGLE dispatch by hiz_chain.comp, saving 5
+// dispatches + 5 barriers per frame. Level 0 uses the per-level reduce (it
+// handles the non-power-of-two source/dest ratio), as do levels beyond 6.
 public class VkHiZ {
     private final VkFrameCtx ctx;
     private final VkShaderPipeline reduce;
-    private final VkShaderPipeline subgroupReduce; //null when subgroup unsupported
+    private final VkShaderPipeline chainReduce;
     public final long sampler;//nearest, nearest-mip, clamped
 
     private VkImage2D pyramid;
@@ -41,19 +38,12 @@ public class VkHiZ {
                 VkShaderSource.load("voxy:hiz/vk/hiz_reduce.comp", VkShaderSource.defs().props(properties).build()),
                 16,
                 List.of(VkShaderPipeline.sampler(0), VkShaderPipeline.image(1)));
-    //Subgroup reduce: 7 bindings (mip_0 sampler + mip_1..mip_6 storage images).
-    //Only built when the device supports subgroup arithmetic AND the pyramid
-    // will have >= 7 levels.
-        if (ctx.vk().subgroupArithmetic) {
-            this.subgroupReduce = new VkShaderPipeline(ctx, "hiz_subgroup.comp",
-                    VkShaderSource.load("voxy:hiz/vk/hiz_subgroup.comp", VkShaderSource.defs().props(properties).build()),
-                    16,
-                    List.of(VkShaderPipeline.sampler(0),
-                            VkShaderPipeline.image(1), VkShaderPipeline.image(2), VkShaderPipeline.image(3),
-                            VkShaderPipeline.image(4), VkShaderPipeline.image(5), VkShaderPipeline.image(6)));
-        } else {
-            this.subgroupReduce = null;
-        }
+        this.chainReduce = new VkShaderPipeline(ctx, "hiz_chain.comp",
+                VkShaderSource.load("voxy:hiz/vk/hiz_chain.comp", VkShaderSource.defs().props(properties).build()),
+                8,
+                List.of(VkShaderPipeline.sampler(0),
+                        VkShaderPipeline.image(1), VkShaderPipeline.image(2), VkShaderPipeline.image(3),
+                        VkShaderPipeline.image(4), VkShaderPipeline.image(5), VkShaderPipeline.image(6)));
         this.sampler = VkImage2D.createSampler(ctx.vk(), true, false);
     }
 
@@ -110,12 +100,11 @@ public class VkHiZ {
         cw = Math.max(cw / 2, 1);
         ch = Math.max(ch / 2, 1);
 
-        //Levels 1..6: single subgroup dispatch when available and pyramid has enough levels.
-        //The subgroup shader reduces 64x64 tiles of mip_0 to mip_1..mip_6 in one dispatch.
-        int subgroupEndLevel = 0;
-        if (this.subgroupReduce != null && this.levels >= 7) {
-            this.subgroupReduce.bind(cmd);
-            try (var binder = this.subgroupReduce.binder()) {
+        //Levels 1..6 in one dispatch. Both axes must be >= 64 so every step is an exact 2:1.
+        int chainEndLevel = 0;
+        if (this.levels >= 7 && Math.min(this.width, this.height) >= 64) {
+            this.chainReduce.bind(cmd);
+            try (var binder = this.chainReduce.binder()) {
                 binder.sampler(0, this.pyramid.mipViews[0], this.sampler, VK_IMAGE_LAYOUT_GENERAL)
                         .image(1, this.pyramid.mipViews[1])
                         .image(2, this.pyramid.mipViews[2])
@@ -126,26 +115,25 @@ public class VkHiZ {
                         .push(cmd);
             }
             try (MemoryStack stack = stackPush()) {
-                var pc = stack.malloc(16);
-                pc.putFloat(0, 1.0f / this.width).putFloat(4, 1.0f / this.height)
-                        .putInt(8, this.levels).putInt(12, 0);
-                this.subgroupReduce.pushConstants(cmd, pc);
+                var pc = stack.malloc(8);
+                pc.putFloat(0, 1.0f / this.width).putFloat(4, 1.0f / this.height);
+                this.chainReduce.pushConstants(cmd, pc);
             }
             //One dispatch per 64x64 tile of the pyramid base.
             vkCmdDispatch(cmd, (this.width + 63) / 64, (this.height + 63) / 64, 1);
             //mip_1..mip_6 writes -> subsequent level reads
             this.ctx.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-            subgroupEndLevel = 6;
-            //Advance cw/ch past the subgroup-covered levels for any remaining per-level loop.
-            cw = Math.max(this.width >> 6, 1);
-            ch = Math.max(this.height >> 6, 1);
-            sw = Math.max(this.width >> 5, 1);
-            sh = Math.max(this.height >> 5, 1);
+            chainEndLevel = 6;
+            //Level 7 is next: destination is base >> 7, source is base >> 6.
+            cw = Math.max(this.width >> 7, 1);
+            ch = Math.max(this.height >> 7, 1);
+            sw = Math.max(this.width >> 6, 1);
+            sh = Math.max(this.height >> 6, 1);
         }
 
         //Remaining levels (7+): per-level reduce loop.
-        for (int i = subgroupEndLevel + 1; i < this.levels; i++) {
+        for (int i = chainEndLevel + 1; i < this.levels; i++) {
             this.reduce.bind(cmd);
             try (var binder = this.reduce.binder()) {
                 long srcView = this.pyramid.mipViews[i - 1];
@@ -184,6 +172,6 @@ public class VkHiZ {
         //sampler comes from VkImage2D.createSampler's device-lifetime cache (shared
         // handle); never destroy it per-object (multi-free vkDestroySampler -> SIGSEGV).
         this.reduce.free();
-        if (this.subgroupReduce != null) this.subgroupReduce.free();
+        this.chainReduce.free();
     }
 }

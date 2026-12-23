@@ -12,6 +12,7 @@ import org.lwjgl.vulkan.VkPhysicalDeviceMemoryProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
+import org.lwjgl.vulkan.VkPipelineCacheCreateInfo;
 import org.lwjgl.vulkan.VkQueue;
 
 import static me.cortex.voxy.client.core.vk.VkUtil.check;
@@ -35,6 +36,8 @@ public final class VulkanContext {
     public final int subgroupSize;
     public final String deviceName;
     public final long commandPool;
+    //Outlives renderer rebuilds, so reloads and pack switches reuse compiled pipelines.
+    public final long pipelineCache;
     private VkPhysicalDeviceSubgroupProperties subgroupProps;
 
     public static VulkanContext adopt(IVkHost host) { return new VulkanContext(host); }
@@ -61,6 +64,9 @@ public final class VulkanContext {
             var pPool = stack.mallocLong(1);
             check(vkCreateCommandPool(this.device, cpci, null, pPool), "vkCreateCommandPool(adopted)");
             this.commandPool = pPool.get(0);
+            var pCache = stack.mallocLong(1);
+            check(vkCreatePipelineCache(this.device, VkPipelineCacheCreateInfo.calloc(stack).sType$Default(), null, pCache), "vkCreatePipelineCache");
+            this.pipelineCache = pCache.get(0);
         }
         this.deviceName = name + " (MC host)";
         Logger.info("Voxy Vulkan context adopted Minecraft device: " + this.deviceName
@@ -133,6 +139,7 @@ public final class VulkanContext {
 
     public void destroy() {
         vkDeviceWaitIdle(this.device);
+        vkDestroyPipelineCache(this.device, this.pipelineCache, null);
         vkDestroyCommandPool(this.device, this.commandPool, null);
         if (this.subgroupProps != null) {
             this.subgroupProps.free();

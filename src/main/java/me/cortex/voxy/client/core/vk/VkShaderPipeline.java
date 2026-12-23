@@ -63,7 +63,7 @@ public final class VkShaderPipeline {
             var cpci = VkComputePipelineCreateInfo.calloc(1, stack).sType$Default().layout(this.pipelineLayout);
             cpci.stage().sType$Default().stage(VK_SHADER_STAGE_COMPUTE_BIT).module(module).pName(stack.UTF8("main"));
             var pPipe = stack.mallocLong(1);
-            check(vkCreateComputePipelines(vctx.device, VK_NULL_HANDLE, cpci, null, pPipe), "vkCreateComputePipelines(" + name + ")");
+            check(vkCreateComputePipelines(vctx.device, vctx.pipelineCache, cpci, null, pPipe), "vkCreateComputePipelines(" + name + ")");
             this.pipeline = pPipe.get(0);
         }
     }
@@ -184,7 +184,7 @@ public final class VkShaderPipeline {
                     .pDynamicState(dynamicState)
                     .layout(this.pipelineLayout);
             var pPipe = stack.mallocLong(1);
-            check(vkCreateGraphicsPipelines(vctx.device, VK_NULL_HANDLE, gpci, null, pPipe), "vkCreateGraphicsPipelines(" + d.name + ")");
+            check(vkCreateGraphicsPipelines(vctx.device, vctx.pipelineCache, gpci, null, pPipe), "vkCreateGraphicsPipelines(" + d.name + ")");
             this.pipeline = pPipe.get(0);
         }
     }

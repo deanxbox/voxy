@@ -50,6 +50,11 @@ out gl_PerVertex {
 layout(location = 7) out flat uint quadDebug;
 #endif
 
+#ifdef VOXY_VULKAN
+//The depth prepass and the shaded EQUAL pass must produce identical depth
+invariant gl_Position;
+#endif
+
 vec2 taaShift();
 
 //TODO: add a mechanism so that some quads can ignore backface culling
