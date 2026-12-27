@@ -152,20 +152,8 @@ public class IrisVoxyRenderPipeline extends AbstractRenderPipeline {
 
         glTextureBarrier();
 
+        //never clear the colour targets: packs share them with their gbuffers (Solas keeps armour reflections in colortex7), Iris clears them per frame
         int msk = GL_DEPTH_BUFFER_BIT|GL_STENCIL_BUFFER_BIT;
-        if (true) {//TODO: make shader specified
-            {//Clear only translucent targets that are not shared with the opaque pass (shared ones hold the opaque colour)
-                var oDT = this.data.opaqueDrawTargets;
-                var tDT = this.data.translucentDrawTargets;
-                for (int i = 0; i < tDT.length; i++) {
-                    boolean shared = false;
-                    for (int o : oDT) shared |= o == tDT[i];
-                    if (!shared) org.lwjgl.opengl.GL45C.glClearNamedFramebufferfv(this.fbTranslucent.framebuffer.id, GL30.GL_COLOR, i, new float[]{0,0,0,0});
-                }
-            }
-        } else {
-            msk |= GL_COLOR_BUFFER_BIT;
-        }
         glBlitNamedFramebuffer(this.fb.framebuffer.id, this.fbTranslucent.framebuffer.id, 0,0, viewport.width, viewport.height, 0,0, viewport.width, viewport.height, msk, GL_NEAREST);
     }
 

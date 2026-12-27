@@ -68,18 +68,6 @@ public final class VkIrisTargets {
         return out;
     }
 
-    /** GL clears translucent targets not shared with the opaque pass (shared ones hold the opaque colour). */
-    public static boolean[] translucentClears() {
-        var patch = ((IGetVoxyPatchData) Iris.getPipelineManager().getPipelineNullable()).voxy$getPatchData();
-        int[] t = patch.getTranslucentTargets(), o = patch.getOpqaueTargets();
-        var out = new boolean[t.length];
-        for (int i = 0; i < t.length; i++) {
-            out[i] = true;
-            for (int x : o) if (x == t[i]) out[i] = false;
-        }
-        return out;
-    }
-
     public static void beforeAccess(GpuTextureView view) {
         if (Iris.getRenderBackend() instanceof VulkanRenderBackend vk) vk.textures.beforeAccess(view.texture());
     }

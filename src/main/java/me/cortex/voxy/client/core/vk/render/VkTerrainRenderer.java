@@ -406,7 +406,7 @@ public class VkTerrainRenderer {
         if (this.geometry.getSectionCount() == 0) return;
         int cap = Math.min((int) (this.geometry.getSectionCount() * 4.4 + 128), VkViewport.OPAQUE_DRAW_COUNT);
         int maxDraw = this.fixedCountBudget(this.fbOpaqueDraws, 1024, cap);
-        if (targets != null) this.renderPatched(viewport, this.opaquePass, targets, null, 0, 4 * 3, maxDraw);
+        if (targets != null) this.renderPatched(viewport, this.opaquePass, targets, 0, 4 * 3, maxDraw);
         else this.renderTerrain(viewport, viewport.colour.view, this.terrainOpaque, 0, 4 * 3, maxDraw, false);
     }
 
@@ -415,7 +415,7 @@ public class VkTerrainRenderer {
         if (this.geometry.getSectionCount() == 0) return;
         int cap = Math.min(this.geometry.getSectionCount(), VkViewport.TEMPORAL_DRAW_COUNT);
         int maxDraw = this.fixedCountBudget(this.fbTemporalDraws, 256, cap);
-        if (targets != null) this.renderPatched(viewport, this.opaquePass, targets, null, TEMPORAL_OFFSET * 5L * 4, 4 * 5, maxDraw);
+        if (targets != null) this.renderPatched(viewport, this.opaquePass, targets, TEMPORAL_OFFSET * 5L * 4, 4 * 5, maxDraw);
         else this.renderTerrain(viewport, viewport.colour.view, this.terrainOpaque, TEMPORAL_OFFSET * 5L * 4, 4 * 5, maxDraw, false);
     }
 
@@ -425,7 +425,7 @@ public class VkTerrainRenderer {
         if (this.geometry.getSectionCount() == 0) return;
         int cap = Math.min(this.geometry.getSectionCount(), VkViewport.TRANSLUCENT_DRAW_COUNT);
         int maxDraw = this.fixedCountBudget(this.fbTranslucentDraws, 256, cap);
-        if (targets != null) this.renderPatched(viewport, this.translucentPass, targets, me.cortex.voxy.client.iris.VkIrisTargets.translucentClears(), TRANSLUCENT_OFFSET * 5L * 4, 4 * 4, maxDraw);
+        if (targets != null) this.renderPatched(viewport, this.translucentPass, targets, TRANSLUCENT_OFFSET * 5L * 4, 4 * 4, maxDraw);
         else this.renderTerrain(viewport, viewport.colourSSAO.view, this.terrainTranslucent, TRANSLUCENT_OFFSET * 5L * 4, 4 * 4, maxDraw, false);
     }
 
@@ -542,7 +542,7 @@ public class VkTerrainRenderer {
         return true;
     }
 
-    private void renderPatched(VkViewport viewport, PackPass pass, GpuTextureView[] targets, boolean[] clears,
+    private void renderPatched(VkViewport viewport, PackPass pass, GpuTextureView[] targets,
                                long offset, long countOffset, int maxDraw) {
         var cmd = this.ctx.cmd();
         var data = pass.data;
@@ -590,8 +590,8 @@ public class VkTerrainRenderer {
                 colours.get(i).sType$Default()
                         .imageView(VkFrameHost.vkView(targets[i]))
                         .imageLayout(VK_IMAGE_LAYOUT_GENERAL)
-                        .loadOp(clears != null && clears[i] ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD)
-                        .storeOp(VK_ATTACHMENT_STORE_OP_STORE);//clearValue calloc'd = 0
+                        .loadOp(VK_ATTACHMENT_LOAD_OP_LOAD)//never clear: packs share these with their gbuffers (Solas keeps armour reflections in colortex7), Iris clears them per frame
+                        .storeOp(VK_ATTACHMENT_STORE_OP_STORE);
             }
             var info = VkRenderingInfoKHR.calloc(stack).sType$Default()
                     .renderArea(VkRect2D.calloc(stack).extent(e -> e.width(rw).height(rh)))
