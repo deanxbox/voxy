@@ -15,6 +15,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.function.Function;
@@ -23,6 +24,17 @@ import java.util.function.Function;
 public class MixinProgramSet implements IGetVoxyPatchData {
     @Shadow @Final private PackDirectives packDirectives;
     @Unique IrisShaderPatch patchData;
+
+    //Solas hides LOD water behind vanilla terrain, but where there is none it compares against the vanilla far plane,
+    // cutting the water off in a straight line. Treat empty vanilla depth as infinitely far.
+    @ModifyVariable(method = "<init>", at = @At("HEAD"), argsOnly = true)
+    private static Function<AbsolutePackPath, String> voxy$fixSolasWaterCutoff(Function<AbsolutePackPath, String> sourceProvider) {
+        return path -> {
+            String source = sourceProvider.apply(path);
+            return source == null ? null : source.replace("voxyTransparentColor.a *= step(-vxViewPos1.z, -viewPos.z);",
+                    "voxyTransparentColor.a *= max(step(-vxViewPos1.z, -viewPos.z), step(1.0, z0));");
+        };
+    }
 
     @Inject(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/irisshaders/iris/shaderpack/programs/ProgramSet;locateDirectives()V", shift = At.Shift.BEFORE))
     private void voxy$injectPatchMaker(AbsolutePackPath directory, Function<AbsolutePackPath, String> sourceProvider, ShaderProperties shaderProperties, ShaderPack pack, CallbackInfo ci) {
