@@ -2,9 +2,13 @@ package me.cortex.voxy.client.core.vk;
 
 import me.cortex.voxy.client.core.gl.shader.ShaderType;
 
+import org.lwjgl.system.MemoryStack;
+
 import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 
+import static org.lwjgl.system.MemoryUtil.memFree;
+import static org.lwjgl.system.MemoryUtil.memUTF8;
 import static org.lwjgl.util.shaderc.Shaderc.*;
 
 /**
@@ -38,7 +42,9 @@ public final class ShadercCompiler {
     private static ByteBuffer compileUncached(String source, ShaderType type, String name) {
         long compiler = shaderc_compiler_initialize();
         long options = shaderc_compile_options_initialize();
-        try {
+        // Patched shader pack sources can exceed LWJGL's whole thread stack, which the String overload copies into.
+        ByteBuffer text = memUTF8(source, false);
+        try (var stack = MemoryStack.stackPush()) {
             shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
             shaderc_compile_options_set_auto_bind_uniforms(options, true);
             shaderc_compile_options_set_auto_map_locations(options, true);
@@ -49,7 +55,7 @@ public final class ShadercCompiler {
                 case COMPUTE -> shaderc_compute_shader;
                 default -> throw new IllegalArgumentException("Unsupported stage for VK: " + type);
             };
-            long result = shaderc_compile_into_spv(compiler, source, kind, name, "main", options);
+            long result = shaderc_compile_into_spv(compiler, text, kind, stack.UTF8(name), stack.UTF8("main"), options);
             try {
                 if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
                     throw new IllegalStateException("SPIR-V compile failed for " + name + ":\n"
@@ -63,6 +69,7 @@ public final class ShadercCompiler {
                 shaderc_result_release(result);
             }
         } finally {
+            memFree(text);
             shaderc_compile_options_release(options);
             shaderc_compiler_release(compiler);
         }
