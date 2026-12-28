@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectLinkedOpenHashMap;
+import me.cortex.voxy.client.core.vk.MinecraftVkHost;
 import me.cortex.voxy.client.mixin.iris.DepthTransformerAccessor;
 import me.cortex.voxy.common.Logger;
 import net.irisshaders.iris.shaderpack.ShaderPack;
@@ -19,9 +20,11 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
+import java.util.regex.Pattern;
 
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL33.*;
@@ -416,9 +419,37 @@ public class IrisShaderPatch {
             }
         }
 
+        if (MinecraftVkHost.isMinecraftOnVulkan()) {
+            patchData.opaquePatchData = makeVulkanCompatible(patchData.opaquePatchData, patchData);
+            patchData.translucentPatchData = makeVulkanCompatible(patchData.translucentPatchData, patchData);
+        }
+
         return new IrisShaderPatch(patchData, ipack);
     }
 
+    private static final Pattern LOOSE_UNIFORM = Pattern.compile("\\buniform\\s+(?:(?:highp|mediump|lowp)\\s+)?(\\w+)\\s+(\\w+)\\s*;");
+
+    //Vulkan GLSL reserves the word sampler and forbids uniforms outside blocks. Packs (Photon) declare some themselves
+    // without listing them in voxy.json, so request the used ones from Voxy, which declares and binds them.
+    private static String makeVulkanCompatible(String src, PatchGson patchData) {
+        if (src == null) return null;
+        src = src.replaceAll("\\bsampler\\b", "voxy_sampler");
+        String body = LOOSE_UNIFORM.matcher(src).replaceAll("");
+        var uniforms = new LinkedHashSet<>(List.of(patchData.uniforms));
+        var declarations = LOOSE_UNIFORM.matcher(src);
+        while (declarations.find()) {
+            String type = declarations.group(1), name = declarations.group(2);
+            if (!Pattern.compile("\\b" + name + "\\b").matcher(body).find()) continue;
+            if (type.contains("sampler")) {
+                if (patchData.samplers == null) patchData.samplers = new Object2ObjectLinkedOpenHashMap<>();
+                patchData.samplers.putIfAbsent(name, type);
+            } else {
+                uniforms.add(name);
+            }
+        }
+        patchData.uniforms = uniforms.toArray(String[]::new);
+        return body;
+    }
 
     private static String stupidEvilHackFixForRevZThatReallyShouldntExistOrBeDoneEverNeedsFixing(String scr) {
         if (scr == null) return null;
